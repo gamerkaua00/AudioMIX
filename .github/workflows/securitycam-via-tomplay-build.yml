@@ -1,0 +1,108 @@
+name: Build SecurityCam assinado (via secrets KMZ deste repo)
+
+# Uso temporário e manual: o repo Security-Cam ainda não tem os secrets KMZ,
+# então este workflow (hospedado no repo do TomPlay/AudioMIX, que já tem os
+# secrets cadastrados) faz checkout do Security-Cam e compila o APK release
+# assinado com a chave fixa KMZ. Só gera artifact — NÃO publica release.
+# Depois de cadastrar os secrets no Security-Cam, apagar este workflow daqui.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: securitycam-signed
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: SecurityCam Android APK assinado
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Security-Cam (código-fonte)
+        uses: actions/checkout@v4
+        with:
+          repository: kmz-labs/Security-Cam
+          ref: main
+          path: securitycam
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: securitycam/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar Android SDK (API 36)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+
+      - name: Instalar dependências e testar
+        working-directory: securitycam
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
+      - name: Gerar projeto Android e sincronizar (ícone corrigido)
+        working-directory: securitycam
+        run: npm run android:sync
+
+      - name: VersionCode alto e crescente (atualiza por cima)
+        working-directory: securitycam
+        shell: bash
+        run: |
+          set -euo pipefail
+          CODE=$((20000 + GITHUB_RUN_NUMBER))
+          NAME="1.2.2+$GITHUB_RUN_NUMBER"
+          sed -i -E "s/versionCode [0-9]+/versionCode $CODE/" android/app/build.gradle
+          sed -i -E "s/versionName \"[^\"]*\"/versionName \"$NAME\"/" android/app/build.gradle
+          grep -E 'versionCode|versionName' android/app/build.gradle
+          echo "SecurityCam $NAME (versionCode $CODE)"
+
+      - name: Compilar APK release assinado KMZ
+        working-directory: securitycam
+        env:
+          KMZ_KEYSTORE_BASE64: ${{ secrets.KMZ_KEYSTORE_BASE64 }}
+          KMZ_KEYSTORE_PASSWORD: ${{ secrets.KMZ_KEYSTORE_PASSWORD }}
+          KMZ_KEY_ALIAS: ${{ secrets.KMZ_KEY_ALIAS }}
+          KMZ_KEY_PASSWORD: ${{ secrets.KMZ_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$KMZ_KEYSTORE_BASE64" ] || [ -z "$KMZ_KEYSTORE_PASSWORD" ] || [ -z "$KMZ_KEY_ALIAS" ] || [ -z "$KMZ_KEY_PASSWORD" ]; then
+            echo "::error::Secrets KMZ ausentes neste repo hospedeiro. APK assinado NÃO gerado (nada de debug disfarçado)."
+            exit 1
+          fi
+          echo "$KMZ_KEYSTORE_BASE64" | base64 -d > /tmp/kmz-release.p12
+          export KMZ_KEYSTORE_FILE=/tmp/kmz-release.p12
+          (cd android && ./gradlew assembleRelease --stacktrace)
+          mkdir -p ../artifacts
+          cp android/app/build/outputs/apk/release/app-release.apk ../artifacts/SecurityCam-android.apk
+          rm -f /tmp/kmz-release.p12
+          cd ../artifacts
+          sha256sum SecurityCam-android.apk | tee SHA256SUMS.txt
+          ls -lh
+
+      - name: Verificar assinatura do APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --verbose --print-certs artifacts/SecurityCam-android.apk | head -20
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SecurityCam-android-assinado
+          path: |
+            artifacts/SecurityCam-android.apk
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
