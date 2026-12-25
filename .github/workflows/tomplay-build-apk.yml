@@ -1,0 +1,157 @@
+name: Build APK KMZ TomPlay
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publicar release oficial assinada (só manual)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tomplay-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-audio-engine:
+    name: Verificar motor de pitch shift (teste objetivo)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar e rodar teste com o mesmo código-fonte do app
+        run: |
+          SRC=capacitor-soundtouch/android/src/main/cpp/soundtouch
+          g++ -std=c++14 -O2 -DANDROID -DSOUNDTOUCH_FLOAT_SAMPLES=1 -DSOUNDTOUCH_DISABLE_X86_OPTIMIZATIONS=1 \
+            -I "$SRC" \
+            tools/verify-pitch/verify_pitch.cpp \
+            "$SRC"/SoundTouch.cpp "$SRC"/TDStretch.cpp "$SRC"/RateTransposer.cpp \
+            "$SRC"/AAFilter.cpp "$SRC"/FIRFilter.cpp "$SRC"/FIFOSampleBuffer.cpp \
+            "$SRC"/InterpolateCubic.cpp "$SRC"/InterpolateLinear.cpp "$SRC"/InterpolateShannon.cpp \
+            "$SRC"/cpu_detect_x86.cpp \
+            -o /tmp/verify_pitch
+          /tmp/verify_pitch
+
+  build-android:
+    name: Build Android
+    needs: verify-audio-engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      assinado: ${{ steps.apk.outputs.assinado }}
+      versionCode: ${{ steps.versao.outputs.versionCode }}
+      versionName: ${{ steps.versao.outputs.versionName }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Instalar dependências travadas
+        run: npm ci --no-audit --no-fund
+      - name: Testes de configuração/licenças
+        run: npm test
+      - name: Compilar código React
+        run: npm run build
+      - name: Montar projeto Android (Capacitor)
+        run: |
+          npx cap add android
+          python3 .github/scripts/register_native_plugins.py android/app/src/main/java/com/kmz/tomplay/MainActivity.java
+          npx capacitor-assets generate --android
+          npx cap sync android
+      - name: Versão crescente (atualiza por cima do antigo)
+        id: versao
+        run: |
+          CODE=$((10000 + GITHUB_RUN_NUMBER))
+          BASE=$(node -p "require('./package.json').version")
+          NAME="$BASE+$GITHUB_RUN_NUMBER"
+          echo "versionCode=$CODE" >> "$GITHUB_OUTPUT"
+          echo "versionName=$NAME" >> "$GITHUB_OUTPUT"
+          echo "Versão: $NAME (versionCode $CODE)"
+      - name: Build APK (release assinado KMZ só na publicação manual)
+        id: apk
+        env:
+          KMZ_KEYSTORE_BASE64: ${{ secrets.KMZ_KEYSTORE_BASE64 }}
+          KMZ_KEYSTORE_PASSWORD: ${{ secrets.KMZ_KEYSTORE_PASSWORD }}
+          KMZ_KEY_ALIAS: ${{ secrets.KMZ_KEY_ALIAS }}
+          KMZ_KEY_PASSWORD: ${{ secrets.KMZ_KEY_PASSWORD }}
+          PUBLISH_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+          VERSION_CODE: ${{ steps.versao.outputs.versionCode }}
+          VERSION_NAME: ${{ steps.versao.outputs.versionName }}
+        run: |
+          mkdir -p dist
+          if [ "$PUBLISH_RELEASE" = "true" ]; then
+            if [ -z "$KMZ_KEYSTORE_BASE64" ] || [ -z "$KMZ_KEYSTORE_PASSWORD" ] || [ -z "$KMZ_KEY_ALIAS" ] || [ -z "$KMZ_KEY_PASSWORD" ]; then
+              echo "::error::Secrets KMZ_KEYSTORE_*/KMZ_KEY_* ausentes: release oficial NÃO publica APK debug."
+              exit 1
+            fi
+            echo "$KMZ_KEYSTORE_BASE64" | base64 -d > /tmp/kmz-release.p12
+            export KMZ_KEYSTORE_PATH=/tmp/kmz-release.p12
+            python3 .github/scripts/configure_android_release.py android/app/build.gradle "$VERSION_CODE" "$VERSION_NAME" --signed
+            (cd android && ./gradlew assembleRelease --stacktrace)
+            APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
+            echo "assinado=true" >> "$GITHUB_OUTPUT"
+          else
+            python3 .github/scripts/configure_android_release.py android/app/build.gradle "$VERSION_CODE" "$VERSION_NAME"
+            (cd android && ./gradlew assembleDebug --stacktrace)
+            APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+            echo "assinado=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::APK debug de CI (artifact), sem publicação de release."
+          fi
+          cp "$APK" dist/TomPlay-android.apk
+          ls -lh dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TomPlay-android
+          path: dist/TomPlay-android.apk
+          retention-days: 30
+
+  release:
+    name: Publicar release oficial
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && needs.build-android.outputs.assinado == 'true'
+    needs: build-android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TomPlay-android
+          path: dist
+      - name: Checksums e publicação
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ needs.build-android.outputs.versionName }}
+          VERSION_CODE: ${{ needs.build-android.outputs.versionCode }}
+        run: |
+          cd dist
+          sha256sum TomPlay-android.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          BASE="${VERSION_NAME%%+*}"
+          TAG="v$BASE-testes.$(date -u +%Y%m%d%H%M)"
+          cat > notes.md <<EOF
+          KMZ TomPlay $VERSION_NAME (versionCode $VERSION_CODE) — versão de testes KMZ
+
+          - Android: APK release assinado com a chave KMZ fixa (fora da Play Store). Atualiza por cima das versões assinadas com a mesma chave, mantendo os dados; quem tinha APK debug antigo precisa desinstalar uma única vez. O Android pode pedir permissão para instalar.
+          - Nome/pacote: KMZ TomPlay / com.kmz.tomplay. Quem tinha o AudioMIX antigo (com.kauamazur.audiomix) instala este como app novo e pode desinstalar o antigo depois.
+          - Licença proprietária KMZ; componentes LGPL (SoundTouch/lamejs) mantêm as licenças dos autores — ver THIRD-PARTY-NOTICES.md no repositório.
+
+          SHA256:
+          EOF
+          cat SHA256SUMS.txt >> notes.md
+          gh release create "$TAG" TomPlay-android.apk SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "KMZ TomPlay $VERSION_NAME (testes)" \
+            --notes-file notes.md --latest
