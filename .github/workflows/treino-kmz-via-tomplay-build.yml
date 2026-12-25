@@ -1,0 +1,130 @@
+name: Build Treino KMZ assinado (via secrets KMZ deste repo)
+# Hospedado em kmz-labs/AudioMIX (secrets KMZ já cadastrados). Checkout Treino-KMZ,
+# compila APK release assinado chave fixa KMZ. Só artifact — NÃO publica release.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: treino-kmz-signed
+  cancel-in-progress: false
+jobs:
+  android:
+    name: Treino KMZ Android APK assinado
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Treino-KMZ
+        uses: actions/checkout@v4
+        with:
+          repository: kmz-labs/Treino-KMZ
+          ref: main
+          path: treino
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Testes Treino KMZ
+        working-directory: treino
+        run: |
+          npm test
+          npm run check
+      - name: Build Cordova assinado (nome, pacote, ícone próprios)
+        working-directory: treino
+        env:
+          KMZ_KEYSTORE_BASE64: ${{ secrets.KMZ_KEYSTORE_BASE64 }}
+          KMZ_KEYSTORE_PASSWORD: ${{ secrets.KMZ_KEYSTORE_PASSWORD }}
+          KMZ_KEY_ALIAS: ${{ secrets.KMZ_KEY_ALIAS }}
+          KMZ_KEY_PASSWORD: ${{ secrets.KMZ_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$KMZ_KEYSTORE_BASE64" ] || [ -z "$KMZ_KEYSTORE_PASSWORD" ] || [ -z "$KMZ_KEY_ALIAS" ] || [ -z "$KMZ_KEY_PASSWORD" ]; then
+            echo "::error::Secrets KMZ ausentes neste repo hospedeiro. APK assinado NÃO gerado."
+            exit 1
+          fi
+          CODE=$((10000 + GITHUB_RUN_NUMBER))
+          NAME="0.2.0+$GITHUB_RUN_NUMBER"
+          python3 -m pip install --quiet cairosvg==2.7.1
+          for pair in "36 ldpi" "48 mdpi" "72 hdpi" "96 xhdpi" "144 xxhdpi" "192 xxxhdpi"; do
+            set -- $pair
+            python3 -m cairosvg res/android/icon.svg -o "res/android/icon-$1-$2.png" -W "$1" -H "$1"
+          done
+          sed -i "s/version=\"0.2.0\" android-versionCode=\"10000\"/version=\"$NAME\" android-versionCode=\"$CODE\"/" config.xml
+          grep -q "com.kmz.treino" config.xml && grep -q "<name>Treino KMZ</name>" config.xml
+          ! grep -qi cordova-plugin-splashscreen config.xml && echo "sem plugin splash OK"
+          npm install -g cordova@13.0.0
+          cordova platform add android@15.1.0
+          echo "$KMZ_KEYSTORE_BASE64" | base64 -d > /tmp/kmz-release.p12
+          printf '{"android":{"release":{"keystore":"/tmp/kmz-release.p12","storePassword":"%s","alias":"%s","password":"%s","keystoreType":"pkcs12","packageType":"apk"}}}' "$KMZ_KEYSTORE_PASSWORD" "$KMZ_KEY_ALIAS" "$KMZ_KEY_PASSWORD" > build.json
+
+          # Regra KMZ (todos os apps): splash Cordova/padrão nunca aparece.
+          # cordova-android 15 embute Theme.App.SplashScreen + ic_cdv_splashscreen
+          # mesmo sem cordova-plugin-splashscreen; por isso prepare + patch + compile
+          # (cordova build rodaria prepare de novo e restauraria o splash).
+          cordova prepare android
+          python3 - <<'PYEOF'
+          import pathlib, re
+          android=pathlib.Path('platforms/android/app/src/main')
+          manifest=android/'AndroidManifest.xml'; x=manifest.read_text()
+          assert '@style/Theme.App.SplashScreen' in x
+          manifest.write_text(x.replace('@style/Theme.App.SplashScreen','@style/Theme.Cordova.App.DayNight'))
+          themes=android/'res/values/cdv_themes.xml'; x=themes.read_text()
+          x=re.sub(r'\s*<style name="Theme\.App\.SplashScreen".*?</style>','',x,flags=re.S)
+          assert 'Theme.App.SplashScreen' not in x and 'ic_cdv_splashscreen' not in x
+          if 'android:windowDisablePreview' not in x:
+              x=x.replace('<item name="android:colorBackground">@color/cdv_background_color</item>',
+                            '<item name="android:colorBackground">@color/cdv_background_color</item>\n        <item name="android:windowBackground">@color/cdv_background_color</item>\n        <item name="android:windowDisablePreview">true</item>')
+          themes.write_text(x)
+          for colors in android.glob('res/values*/cdv_colors.xml'):
+              x=colors.read_text()
+              x=re.sub(r'(<color name="cdv_background_color">).*?(</color>)',r'\g<1>#14532d\g<2>',x)
+              x=re.sub(r'\s*<color name="cdv_splashscreen_background">.*?</color>','',x)
+              colors.write_text(x)
+          for p in [android/'res/drawable/ic_cdv_splashscreen.xml',android/'res/drawable-nodpi/ic_cdv_splashscreen.png',android/'res/drawable/ic_cdv_splashscreen_branding.xml',android/'res/drawable-nodpi/ic_cdv_splashscreen_branding.png']:
+              p.unlink(missing_ok=True)
+          main=list((android/'java').rglob('MainActivity.java'))[0]; x=main.read_text()
+          if 'showInitialSplashScreen' not in x:
+              x=x.replace('    @Override\n    public void onCreate','    @Override\n    protected boolean showInitialSplashScreen() { return false; }\n\n    @Override\n    public void onCreate',1)
+          assert 'showInitialSplashScreen() { return false; }' in x
+          main.write_text(x)
+          for p in [manifest,themes,main]:
+              assert 'ic_cdv_splashscreen' not in p.read_text(), p
+          assert not list((android/'res').rglob('*splash*'))
+          print('sem splash Cordova: tema direto, drawable removido, showInitialSplashScreen=false')
+          PYEOF
+          cordova compile android --release --buildConfig=build.json -- --packageType=apk
+          rm -f /tmp/kmz-release.p12 build.json
+          mkdir -p ../artifacts
+          APK=$(ls platforms/android/app/build/outputs/apk/release/*.apk | head -1)
+
+          # APK não pode conter recurso/tema splash Cordova (classe interna do CordovaLib não é tela).
+          if unzip -l "$APK" | grep -qi 'ic_cdv_splashscreen'; then echo "::error::APK contém ic_cdv_splashscreen"; exit 1; fi
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$AAPT" ]; then
+            if "$AAPT" dump resources "$APK" | grep -qi 'ic_cdv_splashscreen'; then echo "::error::resources contém ic_cdv_splashscreen"; exit 1; fi
+            if "$AAPT" dump xmltree "$APK" AndroidManifest.xml | grep -qi 'Theme.App.SplashScreen'; then echo "::error::manifest usa Theme.App.SplashScreen"; exit 1; fi
+          fi
+          echo "APK sem splash Cordova OK"
+          cp "$APK" ../artifacts/Treino-KMZ-android.apk
+          cd ../artifacts && sha256sum Treino-KMZ-android.apk | tee SHA256SUMS.txt && ls -lh
+          echo "Treino KMZ $NAME versionCode $CODE"
+      - name: Verificar assinatura e identidade do APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$APKSIGNER" ]; then "$APKSIGNER" verify --verbose --print-certs artifacts/Treino-KMZ-android.apk | head -20; fi
+          if [ -n "$AAPT" ]; then "$AAPT" dump badging artifacts/Treino-KMZ-android.apk | grep -E "^package:|application-label:"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Treino-KMZ-android-assinado
+          path: |
+            artifacts/Treino-KMZ-android.apk
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
