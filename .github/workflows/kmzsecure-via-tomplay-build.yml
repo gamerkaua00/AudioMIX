@@ -1,0 +1,92 @@
+name: Build KMZ Secure assinado (via secrets KMZ deste repo)
+# Hospedado em kmz-labs/AudioMIX (secrets KMZ já cadastrados). Checkout criptrografy,
+# compila APK release assinado chave fixa KMZ. Só artifact — NÃO publica release.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kmzsecure-signed
+  cancel-in-progress: false
+jobs:
+  android:
+    name: KMZ Secure Android APK assinado
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout criptrografy (KMZ Secure)
+        uses: actions/checkout@v4
+        with:
+          repository: kmz-labs/criptrografy
+          ref: main
+          path: secure
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Testes KMZ Secure
+        working-directory: secure
+        run: node tests/secure.test.mjs
+      - name: Build Cordova assinado (nome, pacote, ícone próprios)
+        working-directory: secure
+        env:
+          KMZ_KEYSTORE_BASE64: ${{ secrets.KMZ_KEYSTORE_BASE64 }}
+          KMZ_KEYSTORE_PASSWORD: ${{ secrets.KMZ_KEYSTORE_PASSWORD }}
+          KMZ_KEY_ALIAS: ${{ secrets.KMZ_KEY_ALIAS }}
+          KMZ_KEY_PASSWORD: ${{ secrets.KMZ_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$KMZ_KEYSTORE_BASE64" ] || [ -z "$KMZ_KEYSTORE_PASSWORD" ] || [ -z "$KMZ_KEY_ALIAS" ] || [ -z "$KMZ_KEY_PASSWORD" ]; then
+            echo "::error::Secrets KMZ ausentes neste repo hospedeiro. APK assinado NÃO gerado."
+            exit 1
+          fi
+          CODE=$((22000 + GITHUB_RUN_NUMBER))
+          NAME="2.1.2+$GITHUB_RUN_NUMBER"
+          npm install -g cordova@13.0.0
+          cordova create app com.kmz.secure "KMZ Secure"
+          cd app
+          cordova platform add android@15.1.0
+          cordova plugin add cordova-plugin-x-socialsharing
+          sed -i "s/version=\"1.0.0\"/version=\"$NAME\" android-versionCode=\"$CODE\"/" config.xml
+          # Regra KMZ: nenhum splash Cordova em nenhum app. Sem plugin de splashscreen;
+          # fundo da janela inicial do Android igual ao fundo do app (#030303), sem tela própria.
+          sed -i '/<\/widget>/i \    <preference name="AndroidWindowSplashScreenBackground" value="#030303" />' config.xml
+          ! grep -qi cordova-plugin-splashscreen config.xml && ! grep -qi splash www/index.html && echo "sem splash OK"
+          rm -rf www/* && cp ../index.html www/index.html
+          mkdir -p res/android && cp ../res/android/*.png res/android/
+          python3 - <<'PYEOF'
+          import pathlib
+          c=pathlib.Path('config.xml'); x=c.read_text()
+          icons=''.join(f'<icon density="{d}" src="res/android/icon-{n}-{d}.png" />' for n,d in [(36,'ldpi'),(48,'mdpi'),(72,'hdpi'),(96,'xhdpi'),(144,'xxhdpi'),(192,'xxxhdpi')])
+          x=x.replace('</widget>', f'<platform name="android">{icons}</platform></widget>')
+          assert '<name>KMZ Secure</name>' in x and 'com.kmz.secure' in x and 'icon-192-xxxhdpi' in x
+          c.write_text(x); print('config.xml: KMZ Secure / com.kmz.secure / ícone próprio OK')
+          PYEOF
+          echo "$KMZ_KEYSTORE_BASE64" | base64 -d > /tmp/kmz-release.p12
+          printf '{"android":{"release":{"keystore":"/tmp/kmz-release.p12","storePassword":"%s","alias":"%s","password":"%s","keystoreType":"pkcs12","packageType":"apk"}}}' "$KMZ_KEYSTORE_PASSWORD" "$KMZ_KEY_ALIAS" "$KMZ_KEY_PASSWORD" > build.json
+          cordova build android --release --buildConfig=build.json -- --packageType=apk
+          rm -f /tmp/kmz-release.p12 build.json
+          mkdir -p ../../artifacts
+          cp platforms/android/app/build/outputs/apk/release/*.apk ../../artifacts/KMZ-Secure-android.apk
+          cd ../../artifacts && sha256sum KMZ-Secure-android.apk | tee SHA256SUMS.txt && ls -lh
+          echo "KMZ Secure $NAME versionCode $CODE"
+      - name: Verificar assinatura e identidade do APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$APKSIGNER" ]; then "$APKSIGNER" verify --verbose --print-certs artifacts/KMZ-Secure-android.apk | head -20; fi
+          if [ -n "$AAPT" ]; then "$AAPT" dump badging artifacts/KMZ-Secure-android.apk | grep -E "^package:|application-label:"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KMZ-Secure-android-assinado
+          path: |
+            artifacts/KMZ-Secure-android.apk
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
