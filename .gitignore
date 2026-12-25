@@ -13,3 +13,7 @@ dist/
 *.keystore
 credentials*.json
 service-account*.json
+*.p12
+build.json
+keystore.properties
+secrets-para-github.txt

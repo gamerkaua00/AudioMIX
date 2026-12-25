@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "android:init": "cap add android",
     "android:build": "vite build && cap sync android",
-    "android:open": "cap open android"
+    "android:open": "cap open android",
+    "test": "node tools/check-release-config.mjs"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
@@ -27,11 +28,16 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
     "@capacitor/cli": "^6.0.0",
     "@vitejs/plugin-react": "^4.2.1",
     "autoprefixer": "^10.4.19",
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.3",
     "vite": "^5.2.0"
+  },
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20 <23"
   }
 }

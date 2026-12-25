@@ -29,7 +29,7 @@ detalhes de como o PCM trafega entre JS e o código nativo.
 ## Rodando localmente
 
 ```bash
-npm install
+npm ci
 npm run dev          # preview no navegador (sem plugin nativo - ver nota abaixo)
 ```
 
@@ -40,26 +40,52 @@ npm run dev          # preview no navegador (sem plugin nativo - ver nota abaixo
 
 ## Gerando o APK
 
-O jeito mais simples é deixar o GitHub Actions (`.github/workflows/build-apk.yml`)
-compilar automaticamente a cada push/PR. Ele:
+O GitHub Actions (`.github/workflows/build-apk.yml`) verifica o motor de
+pitch e compila um APK **debug** como artifact a cada push/PR, sem publicar
+release automaticamente.
 
-1. Instala dependências e builda o React (`npm run build`)
-2. Monta o projeto Android via Capacitor (`cap add android` + `cap sync android`)
-3. Compila o APK (`./gradlew assembleDebug`)
-4. Publica em **Releases** (push na `main`) ou como **artifact** (PRs/branches de teste)
+Release oficial é **manual**: Actions → *Build APK AudioMIX* → *Run workflow*
+na `main` com `publish_release=true`. Nesse modo o workflow:
+
+1. Instala dependências travadas (`npm ci`) e roda os testes;
+2. Monta o projeto Android via Capacitor (`cap add android` + `cap sync android`);
+3. Grava `versionCode` crescente (`10000 + número da execução`) e
+   `versionName` da versão do `package.json` + número da execução;
+4. Compila `assembleRelease` assinado com a chave KMZ fixa (secrets
+   `KMZ_KEYSTORE_BASE64`, `KMZ_KEYSTORE_PASSWORD`, `KMZ_KEY_ALIAS` e
+   `KMZ_KEY_PASSWORD`); sem secrets, a publicação falha em vez de sair debug;
+5. Publica `AudioMIX-android.apk` + `SHA256SUMS.txt` em **Releases**.
+
+Como pacote (`com.kauamazur.audiomix`) e chave de assinatura não mudam entre
+releases oficiais, o Android atualiza por cima mantendo os dados. Quem tinha
+um APK debug antigo precisa desinstalar **uma única vez** antes da primeira
+release assinada.
 
 Para compilar localmente é preciso Android SDK + NDK instalados:
 
 ```bash
+npm ci
 npm run android:build   # vite build + cap sync android
 cd android && ./gradlew assembleDebug
 ```
 
-## Licenças de terceiros
+## Nome e pacote (decisão pendente)
 
-- **SoundTouch Library** (pitch-shift nativo) — LGPL-3.0/LGPL-2.1, © Olli Parviainen.
-  Ver `capacitor-soundtouch/android/src/main/cpp/soundtouch/LICENSE-SOUNDTOUCH-LGPL.txt`.
-- **lamejs** (codificador MP3) — LGPL-3.0, © zhuker/lamejs.
+Nome exibido e pacote foram mantidos por enquanto: **AudioMIX** /
+`com.kauamazur.audiomix`. Antes de divulgar ou ir para a Play Store, vale
+decidir um nome mais próprio (já existe outro AudioMix na loja) e, se for
+trocar o pacote para algo como `com.kmz.audiomix`, fazer isso **antes** da
+primeira divulgação: trocar o pacote depois faz o Android tratar como outro
+app, sem atualizar por cima.
 
-Ambas são usadas como bibliotecas dinamicamente vinculadas/importadas, conforme
-permitido pela LGPL, sem exigir que o código do AudioMIX seja aberto.
+## Licença
+
+O código próprio do AudioMIX é **proprietário** — ver `LICENSE`. O repositório
+público é para consulta/portfólio e não concede licença de código aberto sobre
+o código próprio.
+
+Componentes de terceiros mantêm as licenças dos autores, inclusive
+**SoundTouch** (LGPL-2.1, texto em
+`capacitor-soundtouch/android/src/main/cpp/soundtouch/LICENSE-SOUNDTOUCH-LGPL.txt`,
+com código-fonte correspondente neste repositório) e **lamejs** (LGPL-3.0).
+Detalhes em `THIRD-PARTY-NOTICES.md`.

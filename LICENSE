@@ -1,0 +1,43 @@
+Licença Proprietária — AudioMIX
+================================
+
+© 2026 Kauã Mazur dos Reis / KMZ. Todos os direitos reservados.
+
+1. Propriedade
+O AudioMIX (código-fonte próprio, aplicativo, nome, imagens, textos e demais
+arquivos deste repositório, exceto componentes de terceiros) é propriedade de
+Kauã Mazur dos Reis / KMZ. O repositório estar público no GitHub serve para
+consulta e portfólio e NÃO concede nenhuma licença de código aberto (MIT,
+Apache, GPL ou similar) sobre o código próprio do AudioMIX.
+
+2. Uso permitido
+Você pode baixar o aplicativo dos canais oficiais e usá-lo para fins pessoais
+e educacionais, gratuitamente, salvo condições diferentes publicadas em um
+canal oficial KMZ. Apoio financeiro à KMZ, quando oferecido, é voluntário e
+não é exigido para usar o app.
+
+3. Uso proibido sem permissão escrita
+Sem autorização prévia e por escrito do autor, é proibido:
+- copiar o código-fonte próprio, no todo ou em parte, para outro projeto;
+- redistribuir o aplicativo ou o código próprio, com ou sem alterações;
+- vender, alugar ou sublicenciar o aplicativo ou o código próprio;
+- criar obras derivadas comerciais (versões modificadas, clones ou produtos
+  baseados neste código) para venda ou distribuição;
+- remover ou alterar avisos de direitos autorais e desta licença.
+
+4. Bibliotecas de terceiros
+Componentes de terceiros incluídos ou usados pelo AudioMIX continuam sob as
+licenças próprias de seus autores, inclusive componentes LGPL. Esta licença
+não altera os direitos sobre esses componentes. Consulte
+THIRD-PARTY-NOTICES.md e os textos de licença incluídos no repositório ou nos
+pacotes de origem.
+
+5. Sem garantia
+O aplicativo é fornecido "como está", em fase de testes, sem garantia de
+qualquer tipo, expressa ou implícita, incluindo funcionamento contínuo,
+ausência de erros ou adequação a uma finalidade específica. O uso é por conta
+e risco do usuário, na máxima extensão permitida pela lei.
+
+6. Permissões
+Para pedir permissão de uso além do permitido acima, entre em contato:
+kmzsuportt1@gmail.com
