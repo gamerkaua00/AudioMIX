@@ -1,7 +1,7 @@
 {
   "name": "capacitor-soundtouch-pitch",
   "version": "1.0.0",
-  "description": "Pitch shift nativo (SoundTouch, LGPL 2.1) com tempo preservado para o AudioMIX",
+  "description": "Pitch shift nativo (SoundTouch, LGPL 2.1) com tempo preservado para o KMZ TomPlay",
   "main": "src/index.js",
   "types": "src/index.d.ts",
   "files": [

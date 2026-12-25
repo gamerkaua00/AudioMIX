@@ -1,4 +1,4 @@
-# AudioMIX
+# KMZ TomPlay
 
 App Android para cantores adaptarem o tom de playbacks/MP3s à sua extensão vocal,
 sem alterar a velocidade do áudio. Feito com React + Vite + Capacitor.
@@ -44,7 +44,7 @@ O GitHub Actions (`.github/workflows/build-apk.yml`) verifica o motor de
 pitch e compila um APK **debug** como artifact a cada push/PR, sem publicar
 release automaticamente.
 
-Release oficial é **manual**: Actions → *Build APK AudioMIX* → *Run workflow*
+Release oficial é **manual**: Actions → *Build APK KMZ TomPlay* → *Run workflow*
 na `main` com `publish_release=true`. Nesse modo o workflow:
 
 1. Instala dependências travadas (`npm ci`) e roda os testes;
@@ -54,12 +54,12 @@ na `main` com `publish_release=true`. Nesse modo o workflow:
 4. Compila `assembleRelease` assinado com a chave KMZ fixa (secrets
    `KMZ_KEYSTORE_BASE64`, `KMZ_KEYSTORE_PASSWORD`, `KMZ_KEY_ALIAS` e
    `KMZ_KEY_PASSWORD`); sem secrets, a publicação falha em vez de sair debug;
-5. Publica `AudioMIX-android.apk` + `SHA256SUMS.txt` em **Releases**.
+5. Publica `TomPlay-android.apk` + `SHA256SUMS.txt` em **Releases**.
 
-Como pacote (`com.kauamazur.audiomix`) e chave de assinatura não mudam entre
+Como pacote (`com.kmz.tomplay`) e chave de assinatura não mudam entre
 releases oficiais, o Android atualiza por cima mantendo os dados. Quem tinha
-um APK debug antigo precisa desinstalar **uma única vez** antes da primeira
-release assinada.
+um APK antigo do AudioMIX (`com.kauamazur.audiomix`) ou debug precisa
+instalar o KMZ TomPlay como app novo e pode desinstalar o antigo depois.
 
 Para compilar localmente é preciso Android SDK + NDK instalados:
 
@@ -69,18 +69,16 @@ npm run android:build   # vite build + cap sync android
 cd android && ./gradlew assembleDebug
 ```
 
-## Nome e pacote (decisão pendente)
+## Nome e pacote
 
-Nome exibido e pacote foram mantidos por enquanto: **AudioMIX** /
-`com.kauamazur.audiomix`. Antes de divulgar ou ir para a Play Store, vale
-decidir um nome mais próprio (já existe outro AudioMix na loja) e, se for
-trocar o pacote para algo como `com.kmz.audiomix`, fazer isso **antes** da
-primeira divulgação: trocar o pacote depois faz o Android tratar como outro
-app, sem atualizar por cima.
+Nome exibido: **KMZ TomPlay**. Pacote Android: `com.kmz.tomplay`.
+O projeto era chamado AudioMIX durante o desenvolvimento; a troca foi feita
+antes da divulgação para evitar conflito com outro AudioMix e para o Android
+tratar as próximas releases assinadas como atualização do mesmo app.
 
 ## Licença
 
-O código próprio do AudioMIX é **proprietário** — ver `LICENSE`. O repositório
+O código próprio do KMZ TomPlay é **proprietário** — ver `LICENSE`. O repositório
 público é para consulta/portfólio e não concede licença de código aberto sobre
 o código próprio.
 

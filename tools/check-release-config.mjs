@@ -17,5 +17,6 @@ const notices = readFileSync('THIRD-PARTY-NOTICES.md', 'utf8');
 for (const term of ['SoundTouch', 'LGPL-2.1', 'lamejs', 'LGPL-3.0']) {
   if (!notices.includes(term)) fail(`aviso de terceiros sem ${term}`);
 }
-if (!cap.appId || !cap.appName) fail('capacitor.config.json sem appId/appName');
-console.log(`OK: AudioMIX ${pkg.version}, appId ${cap.appId}, lockfile e licenças presentes.`);
+if (cap.appId !== 'com.kmz.tomplay') fail('appId deve ser com.kmz.tomplay');
+if (cap.appName !== 'KMZ TomPlay') fail('appName deve ser KMZ TomPlay');
+console.log(`OK: KMZ TomPlay ${pkg.version}, appId ${cap.appId}, lockfile e licenças presentes.`);

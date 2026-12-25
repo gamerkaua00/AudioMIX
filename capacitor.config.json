@@ -1,6 +1,6 @@
 {
-  "appId": "com.kauamazur.audiomix",
-  "appName": "AudioMIX",
+  "appId": "com.kmz.tomplay",
+  "appName": "KMZ TomPlay",
   "webDir": "dist",
   "bundledWebRuntime": false
 }

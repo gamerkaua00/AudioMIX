@@ -728,7 +728,7 @@ export default function App() {
 
         await Share.share({
           title: track.name,
-          text: 'Música editada no AudioMIX',
+          text: 'Música editada no KMZ TomPlay',
           url: written.uri,
           dialogTitle: 'Partilhar música',
         });
@@ -855,7 +855,7 @@ export default function App() {
       {/* CABEÇALHO */}
       <header className="w-full max-w-md p-6 pt-safe-area flex justify-center items-center bg-[#14100D]/80 backdrop-blur-xl sticky top-0 z-20">
         <h1 className="text-xl font-display font-black tracking-wide text-ivory flex items-center gap-2">
-          <Piano className="text-copper-500" size={22} /> AudioMIX
+          <Piano className="text-copper-500" size={22} /> KMZ TomPlay
         </h1>
       </header>
 
@@ -1120,7 +1120,7 @@ export default function App() {
                 <div className="w-24 h-24 bg-[#1C1712] border border-white/5 rounded-3xl flex items-center justify-center mx-auto mb-6 shadow-xl">
                     <Piano size={40} className="text-copper-500" />
                 </div>
-                <h2 className="text-2xl font-display font-black text-ivory mb-1 tracking-wide">AudioMIX</h2>
+                <h2 className="text-2xl font-display font-black text-ivory mb-1 tracking-wide">KMZ TomPlay</h2>
                 <p className="text-ivory-dim text-xs uppercase tracking-widest mb-3">Versão {APP_VERSION}</p>
                 <p className="text-ivory-dim text-xs leading-relaxed mb-8 px-2">
                     Ajusta o tom de qualquer música sem alterar a velocidade,

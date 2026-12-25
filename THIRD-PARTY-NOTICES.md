@@ -1,6 +1,6 @@
-# Avisos de terceiros — AudioMIX
+# Avisos de terceiros — KMZ TomPlay
 
-O código próprio do AudioMIX é proprietário (ver `LICENSE`). Os componentes
+O código próprio do KMZ TomPlay é proprietário (ver `LICENSE`). Os componentes
 abaixo continuam sob as licenças dos respectivos autores; esta página não
 altera esses direitos.
 
@@ -13,7 +13,7 @@ altera esses direitos.
   incluído em
   `capacitor-soundtouch/android/src/main/cpp/soundtouch/LICENSE-SOUNDTOUCH-LGPL.txt`.
 - Autor original: Olli Parviainen e contribuidores.
-- O código-fonte correspondente usado pelo AudioMIX está neste repositório em
+- O código-fonte correspondente usado pelo KMZ TomPlay está neste repositório em
   `capacitor-soundtouch/android/src/main/cpp/soundtouch/`, junto com o código
   de integração JNI em `capacitor-soundtouch/`. Quem recebe o aplicativo pode
   obter esse código-fonte pelo repositório oficial e recompilar o componente
