@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Compilar e rodar teste com o mesmo código-fonte do app
         run: |
           SRC=capacitor-soundtouch/android/src/main/cpp/soundtouch
@@ -49,7 +49,7 @@ jobs:
       versionCode: ${{ steps.versao.outputs.versionCode }}
       versionName: ${{ steps.versao.outputs.versionName }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
