@@ -12,7 +12,7 @@
     "android:init": "cap add android",
     "android:build": "vite build && cap sync android",
     "android:open": "cap open android",
-    "test": "node tools/check-release-config.mjs"
+    "test": "node tools/check-release-config.mjs && node tools/test-audio-utils.mjs"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",

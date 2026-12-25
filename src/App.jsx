@@ -10,6 +10,10 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import SoundTouchPitch from 'capacitor-soundtouch-pitch';
 import * as lamejs from '@breezystack/lamejs';
+import {
+  MAX_IMPORT_BYTES, MAX_DURATION_SECONDS, clampSemitones, sampleToInt16,
+  sanitizeFileName, playlistOf, exportSampleRate, formatTime,
+} from './audioUtils.js';
 
 // ==========================================
 // 0. PONTE PCM <-> MOTOR NATIVO SOUNDTOUCH
@@ -41,7 +45,7 @@ async function applyNativePitchShift(audioCtx, buffer, semitones, onProgress) {
   const chunkFrames = Math.max(1, Math.floor(sampleRate * CHUNK_SECONDS));
   const totalChunks = Math.max(1, Math.ceil(frames / chunkFrames));
 
-  const { sessionId } = await SoundTouchPitch.createSession({ sampleRate, channels, semitones });
+  const { sessionId } = await SoundTouchPitch.createSession({ sampleRate, channels, semitones: clampSemitones(semitones) });
 
   const outputPieces = [];
   try {
@@ -78,6 +82,7 @@ async function applyNativePitchShift(audioCtx, buffer, semitones, onProgress) {
   }
 
   const outFrames = Math.floor(outSamples.length / channels);
+  if (outFrames < 1) throw new Error('O motor de tom não devolveu áudio.');
   const outBuffer = audioCtx.createBuffer(channels, outFrames, sampleRate);
   for (let c = 0; c < channels; c++) {
     const out = outBuffer.getChannelData(c);
@@ -101,8 +106,9 @@ function float32ToBase64(float32Array) {
 
 function base64ToFloat32(base64) {
   const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const usable = binary.length - (binary.length % 4);
+  const bytes = new Uint8Array(usable);
+  for (let i = 0; i < usable; i++) bytes[i] = binary.charCodeAt(i);
   return new Float32Array(bytes.buffer);
 }
 
@@ -193,11 +199,13 @@ async function encodeMP3Async(buffer, onProgress) {
       const rightChunk = new Int16Array(end - pos);
 
       for (let i = 0; i < end - pos; i++) {
-        leftChunk[i] = left[pos + i] * 32767.5;
-        rightChunk[i] = right[pos + i] * 32767.5;
+        leftChunk[i] = sampleToInt16(left[pos + i]);
+        rightChunk[i] = sampleToInt16(right[pos + i]);
       }
 
-      const mp3buf = mp3encoder.encodeBuffer(leftChunk, rightChunk);
+      const mp3buf = channels > 1
+        ? mp3encoder.encodeBuffer(leftChunk, rightChunk)
+        : mp3encoder.encodeBuffer(leftChunk);
       if (mp3buf.length > 0) mp3Data.push(mp3buf);
 
       pos = end;
@@ -228,9 +236,11 @@ export default function App() {
   const [toast, setToast] = useState({ show: false, msg: '', type: 'success' });
   const [modal, setModal] = useState({ show: false, type: '', track: null, input: '' });
 
+  const toastTimerRef = useRef(null);
   const showToast = (msg, type = 'success') => {
     setToast({ show: true, msg, type });
-    setTimeout(() => setToast({ show: false, msg: '', type: 'success' }), 3500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast({ show: false, msg: '', type: 'success' }), 3500);
   };
   
   const [file, setFile] = useState(null);
@@ -281,6 +291,15 @@ export default function App() {
   // resultado mais LENTO (não necessariamente o mais recente) poderia
   // "vencer" e a pré-escuta tocar com o tom errado.
   const previewRequestIdRef = useRef(0);
+  // Espelhos em ref: o loop de requestAnimationFrame roda com a closure
+  // de quando o Play foi apertado; sem refs, marcar A/B durante a
+  // reprodução não tinha efeito até reiniciar.
+  const loopARef = useRef(null);
+  const loopBRef = useRef(null);
+  const durationRef = useRef(0);
+  useEffect(() => { loopARef.current = loopA; }, [loopA]);
+  useEffect(() => { loopBRef.current = loopB; }, [loopB]);
+  useEffect(() => { durationRef.current = duration; }, [duration]);
   const [isPreparingPreview, setIsPreparingPreview] = useState(false);
 
   useEffect(() => {
@@ -308,6 +327,11 @@ export default function App() {
   const handleFileUpload = async (e) => {
     const uploadedFile = e.target.files[0];
     if (!uploadedFile) return;
+    if (uploadedFile.size > MAX_IMPORT_BYTES) {
+      showToast(`Arquivo muito grande (máx. ${Math.round(MAX_IMPORT_BYTES / 1024 / 1024)} MB).`, "error");
+      e.target.value = '';
+      return;
+    }
 
     stopPreview(); 
     
@@ -321,6 +345,16 @@ export default function App() {
       initAudioContext();
       const arrayBuffer = await uploadedFile.arrayBuffer();
       const audioBuffer = await audioContextRef.current.decodeAudioData(arrayBuffer);
+      if (audioBuffer.duration > MAX_DURATION_SECONDS) {
+        showToast("Áudio muito longo (máx. 30 min).", "error");
+        e.target.value = '';
+        return;
+      }
+      if (audioBuffer.numberOfChannels > 2) {
+        showToast("Áudio multicanal não suportado. Use mono ou estéreo.", "error");
+        e.target.value = '';
+        return;
+      }
       audioBufferRef.current = audioBuffer;
       setFile(uploadedFile);
       setFileName(uploadedFile.name.replace(/\.[^/.]+$/, ""));
@@ -502,14 +536,14 @@ export default function App() {
     // Só ativa o loop se A e B estiverem definidos E na ordem certa
     // (A antes de B). Sem essa checagem, marcar B antes de A fazia o
     // "loop" pular pra frente sem parar, em vez de repetir um trecho.
-    if (loopA !== null && loopB !== null && loopB > loopA && current >= loopB) {
-      seekTo(loopA);
+    if (loopARef.current !== null && loopBRef.current !== null && loopBRef.current > loopARef.current && current >= loopBRef.current) {
+      seekTo(loopARef.current);
       return; 
     }
 
-    if (current >= duration) {
+    if (current >= durationRef.current) {
       setPlayingState(false);
-      setCurrentTime(duration);
+      setCurrentTime(durationRef.current);
       pausedAtRef.current = 0;
       return;
     }
@@ -574,7 +608,8 @@ export default function App() {
     const finalNode = applyAudioRouting(ctx, source);
     finalNode.connect(ctx.destination);
     
-    source.start(0, pausedAtRef.current);
+    if (pausedAtRef.current >= bufferToPlay.duration) pausedAtRef.current = 0;
+    source.start(0, Math.max(0, pausedAtRef.current));
     startTimeRef.current = ctx.currentTime;
     
     sourceNodeRef.current = source;
@@ -587,11 +622,16 @@ export default function App() {
 
   const stopPreview = () => {
     if (sourceNodeRef.current) {
-      sourceNodeRef.current.onended = null; 
-      if (isPlaying) {
-        sourceNodeRef.current.stop();
+      sourceNodeRef.current.onended = null;
+      if (isPlayingRef.current) {
+        try { sourceNodeRef.current.stop(); } catch (_) { /* já parou */ }
         const ctx = audioContextRef.current;
-        pausedAtRef.current = pausedAtRef.current + (ctx.currentTime - startTimeRef.current);
+        if (ctx) {
+          pausedAtRef.current = Math.min(
+            durationRef.current || Infinity,
+            Math.max(0, pausedAtRef.current + (ctx.currentTime - startTimeRef.current))
+          );
+        }
       }
       setPlayingState(false);
     }
@@ -605,18 +645,21 @@ export default function App() {
   };
 
   const seekTo = (time) => {
-    const wasPlaying = isPlaying;
+    const wasPlaying = isPlayingRef.current;
     stopPreview();
-    pausedAtRef.current = parseFloat(time);
+    pausedAtRef.current = Math.min(durationRef.current || 0, Math.max(0, parseFloat(time) || 0));
     setCurrentTime(pausedAtRef.current);
     if (wasPlaying) playPreview();
   };
 
   useEffect(() => {
-    if (isPlaying && file) {
+    if (!isPlayingRef.current || !file) return undefined;
+    const timer = setTimeout(() => {
+      if (!isPlayingRef.current) return;
       stopPreview();
-      setTimeout(() => playPreview(), 30);
-    }
+      playPreview();
+    }, 250);
+    return () => clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pitch, removeVocals, bass, mid, treble, compressor]);
 
@@ -635,10 +678,11 @@ export default function App() {
 
       // 1) Render offline SÓ dos efeitos (EQ, compressor, remoção de vocais),
       //    na duração ORIGINAL — sem tocar em playbackRate.
+      const outRate = exportSampleRate(originalBuffer.sampleRate);
       const offlineCtx = new window.OfflineAudioContext(
         originalBuffer.numberOfChannels,
-        originalBuffer.length,
-        originalBuffer.sampleRate
+        Math.ceil(originalBuffer.duration * outRate),
+        outRate
       );
 
       const source = offlineCtx.createBufferSource();
@@ -671,38 +715,43 @@ export default function App() {
         }
       }
       
+      const encodeBase = pitch !== 0 && Capacitor.isNativePlatform() ? 90 : 5;
       const mp3Blob = await encodeMP3Async(renderedBuffer, (percent) => {
-        setRenderProgress(Math.max(5, percent)); 
+        setRenderProgress(encodeBase + Math.round(percent * (100 - encodeBase) / 100));
       });
 
       const url = URL.createObjectURL(mp3Blob);
 
       const newTrack = {
-        id: Date.now().toString(),
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         name: `${fileName} (Editado)`,
-        url: url,
         blob: mp3Blob,
         playlist: 'Geral',
-        details: `Tom: ${pitch === 0 ? 'Orig' : pitch}`
+        details: `Tom: ${pitch === 0 ? 'Orig' : (pitch > 0 ? '+' : '') + pitch}`
+          + (removeVocals ? ' · Voz atenuada' : '')
+          + (compressor ? ' · Compressor' : '')
       };
 
       await saveTrackToDB(newTrack);
-      setLibrary([newTrack, ...library]);
+      setLibrary((prev) => [{ ...newTrack, url }, ...prev]);
       setActiveTab('library');
       
-      setFile(null); 
+      setFile(null);
+      audioBufferRef.current = null;
+      setFileName(''); setDuration(0);
       setPitch(0); setRemoveVocals(false); 
       setBass(0); setMid(0); setTreble(0); setCompressor(false);
       setLoopA(null); setLoopB(null); setCurrentTime(0); pausedAtRef.current = 0;
       pitchedPreviewRef.current = { pitch: null, buffer: null };
 
       showToast("Música exportada e guardada com sucesso!");
-      if (audioContextRef.current) audioContextRef.current.resume();
-
     } catch (error) {
       console.error(error);
       showToast(`Erro na renderização: ${error.message || error}`, "error");
     } finally {
+      // Retoma mesmo em erro: antes o contexto ficava suspenso e a
+      // pré-escuta seguinte saía muda.
+      if (audioContextRef.current) audioContextRef.current.resume();
       setIsProcessing(false);
       setRenderProgress(0);
     }
@@ -711,7 +760,7 @@ export default function App() {
   // --- SOLUÇÃO DE EXPORTAÇÃO E PARTILHA NATIVA UNIFICADA ---
   const handleExport = async (track) => {
     try {
-      const fileName = `${track.name}.mp3`;
+      const fileName = `${sanitizeFileName(track.name)}.mp3`;
 
       if (Capacitor.isNativePlatform()) {
         // App Android de verdade: escreve o MP3 na pasta de cache do app e
@@ -749,7 +798,7 @@ export default function App() {
         showToast("Transferência iniciada!");
       }
     } catch (err) {
-      if (err.message && err.message.toLowerCase().includes('cancel')) return; // usuário cancelou o painel, não é erro
+      if (err && err.message && err.message.toLowerCase().includes('cancel')) return; // usuário cancelou o painel, não é erro
       console.error("Erro na partilha:", err);
       showToast(`Erro ao partilhar: ${err.message || err}`, "error");
     }
@@ -757,11 +806,13 @@ export default function App() {
 
   // --- FUNÇÕES DA BIBLIOTECA USANDO MODAIS NATIVAS (SEM ALERTS/PROMPTS) ---
   const executeRename = async () => {
-      if(modal.input.trim() !== "") {
+      if(modal.input.trim() === "") { showToast("Escreva um nome.", "error"); return; }
+      {
           try {
             const track = library.find(t => t.id === modal.track.id);
             track.name = modal.input.trim();
-            await saveTrackToDB(track);
+            const { url, ...persisted } = track;
+            await saveTrackToDB(persisted);
             setLibrary([...library]);
             showToast("Nome atualizado com sucesso!");
           } catch (err) {
@@ -773,11 +824,13 @@ export default function App() {
   };
 
   const executePlaylist = async () => {
-      if(modal.input.trim() !== "") {
+      if(modal.input.trim() === "") { showToast("Escreva o nome da playlist.", "error"); return; }
+      {
           try {
             const track = library.find(t => t.id === modal.track.id);
             track.playlist = modal.input.trim();
-            await saveTrackToDB(track);
+            const { url, ...persisted } = track;
+            await saveTrackToDB(persisted);
             setLibrary([...library]);
             showToast(`Movida para a playlist "${modal.input.trim()}"!`);
           } catch (err) {
@@ -791,7 +844,8 @@ export default function App() {
   const executeDelete = async () => {
       try {
         await deleteTrackFromDB(modal.track.id);
-        setLibrary(library.filter(t => t.id !== modal.track.id));
+        if (modal.track.url) URL.revokeObjectURL(modal.track.url);
+        setLibrary((prev) => prev.filter(t => t.id !== modal.track.id));
         showToast("Música eliminada permanentemente.");
       } catch (err) {
         console.error("Erro ao eliminar:", err);
@@ -800,15 +854,13 @@ export default function App() {
       setModal({ show: false, type: '', track: null, input: '' });
   };
 
-  const formatTime = (time) => {
-    if(isNaN(time)) return "00:00";
-    const min = Math.floor(time / 60).toString().padStart(2, '0');
-    const sec = Math.floor(time % 60).toString().padStart(2, '0');
-    return `${min}:${sec}`;
-  };
-
-  const playlistsDisponiveis = ['Todas', ...new Set(library.map(t => t.playlist || 'Sem Playlist'))];
-  const bibliotecaFiltrada = activePlaylist === 'Todas' ? library : library.filter(t => t.playlist === activePlaylist);
+  const playlistsDisponiveis = ['Todas', ...new Set(library.map((t) => playlistOf(t)))];
+  const bibliotecaFiltrada = activePlaylist === 'Todas' ? library : library.filter(t => playlistOf(t) === activePlaylist);
+  useEffect(() => {
+    if (activePlaylist !== 'Todas' && !library.some((t) => playlistOf(t) === activePlaylist)) {
+      setActivePlaylist('Todas');
+    }
+  }, [library, activePlaylist]);
 
   return (
     <div className="min-h-screen bg-[#0F0B08] text-ivory font-sans flex flex-col items-center select-none">
@@ -891,9 +943,11 @@ export default function App() {
                     <span>{formatTime(currentTime)}</span>
                     <span>{formatTime(duration)}</span>
                   </div>
-                  <input 
-                    type="range" min="0" max={duration || 100} value={currentTime} 
-                    onChange={(e) => seekTo(e.target.value)}
+                  <input
+                    type="range" min="0" max={duration || 100} step="0.1" value={currentTime}
+                    onChange={(e) => setCurrentTime(parseFloat(e.target.value))}
+                    onPointerUp={(e) => seekTo(e.target.value)}
+                    onKeyUp={(e) => seekTo(e.target.value)}
                     className="w-full h-2 bg-[#241E17] rounded-lg appearance-none cursor-pointer accent-copper-500 mb-4"
                   />
                   
@@ -1154,9 +1208,19 @@ export default function App() {
                       <p className="text-ivory-faint text-[11px]">Licença MIT · Ionic</p>
                     </div>
 
+                    <div className="mb-4">
+                      <p className="text-ivory/90 text-xs font-semibold">React</p>
+                      <p className="text-ivory-faint text-[11px]">Licença MIT · Meta</p>
+                    </div>
+
+                    <div className="mb-4">
+                      <p className="text-ivory/90 text-xs font-semibold">Lucide Icons</p>
+                      <p className="text-ivory-faint text-[11px]">Licença ISC</p>
+                    </div>
+
                     <div>
-                      <p className="text-ivory/90 text-xs font-semibold">React &amp; Lucide Icons</p>
-                      <p className="text-ivory-faint text-[11px]">Licença MIT</p>
+                      <p className="text-ivory/90 text-xs font-semibold">Fontes Roboto Slab e Roboto Mono</p>
+                      <p className="text-ivory-faint text-[11px]">Licença SIL OFL 1.1 · via Fontsource</p>
                     </div>
                 </div>
 

@@ -19,4 +19,8 @@ for (const term of ['SoundTouch', 'LGPL-2.1', 'lamejs', 'LGPL-3.0']) {
 }
 if (cap.appId !== 'com.kmz.tomplay') fail('appId deve ser com.kmz.tomplay');
 if (cap.appName !== 'KMZ TomPlay') fail('appName deve ser KMZ TomPlay');
+const app = readFileSync('src/App.jsx', 'utf8');
+if (!app.includes('Licença ISC')) fail('créditos: Lucide é ISC, não MIT');
+if (!app.includes('audioUtils')) fail('App.jsx deve usar audioUtils (limites/clamp)');
+if (!existsSync('assets/icon.png')) fail('assets/icon.png ausente');
 console.log(`OK: KMZ TomPlay ${pkg.version}, appId ${cap.appId}, lockfile e licenças presentes.`);
